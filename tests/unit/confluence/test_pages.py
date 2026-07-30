@@ -140,21 +140,54 @@ class TestPagesMixin:
         assert isinstance(result, list)
         assert len(result) == 0
 
-    def test_get_page_content_html(self, pages_mixin):
-        """Test getting page content in HTML format."""
-        pages_mixin.config.url = "https://example.atlassian.net/wiki"
+    RAW_STORAGE_FIXTURE = (
+        "<h2>Team – Übersicht</h2>"
+        '<p><ac:link><ri:user ri:userkey="2c9480839622cafe019626fc61790002" />'
+        "</ac:link> und <ac:link>"
+        '<ri:user ri:account-id="5b10ac8d82e05b22cc7d4ef5" /></ac:link></p>'
+        '<p><ac:link><ri:page ri:content-title="Zielseite" /></ac:link></p>'
+        '<ac:structured-macro ac:name="code" ac:schema-version="1">'
+        '<ac:plain-text-body><![CDATA[if (a < b && c > d) { return "x"; }]]>'
+        "</ac:plain-text-body></ac:structured-macro>"
+        '<p><ac:inline-comment-marker ac:ref="abc-123">marked text'
+        "</ac:inline-comment-marker></p>"
+        "<p>Umlaute äöü — em-dash<br/>second line<br>third line</p>"
+    )
 
-        # Mock the preprocessor to return HTML
-        pages_mixin.preprocessor.process_html_content.return_value = (
-            "<p>Processed HTML</p>",
-            "Processed Markdown",
-        )
+    def test_get_page_content_raw_storage_verbatim(self, pages_mixin):
+        """Raw reads return body.storage.value verbatim, without preprocessing."""
+        pages_mixin.config.url = "https://example.atlassian.net/wiki"
 
         # Act
         result = pages_mixin.get_page_content("987654321", convert_to_markdown=False)
 
-        # Assert HTML processing was used
-        assert result.content == "<p>Processed HTML</p>"
+        # Assert - content is byte-identical to the API value, no preprocessing
+        expected = pages_mixin.confluence.get_page_by_id.return_value["body"][
+            "storage"
+        ]["value"]
+        assert result.content == expected
+        pages_mixin.preprocessor.process_html_content.assert_not_called()
+
+    def test_get_page_content_raw_storage_preserves_all_markup(self, pages_mixin):
+        """Raw reads preserve mentions, CDATA macros, and inline comment markers."""
+        pages_mixin.config.url = "https://example.atlassian.net/wiki"
+        pages_mixin.confluence.get_page_by_id.return_value = {
+            "id": "987654321",
+            "title": "Verbatim Page",
+            "space": {"key": "PROJ"},
+            "version": {"number": 1},
+            "body": {"storage": {"value": self.RAW_STORAGE_FIXTURE}},
+            "children": {"attachment": {"results": []}},
+        }
+
+        # Act
+        result = pages_mixin.get_page_content("987654321", convert_to_markdown=False)
+
+        # Assert - byte-identical output, no preprocessing, no user lookups
+        assert result.content == self.RAW_STORAGE_FIXTURE
+        pages_mixin.preprocessor.process_html_content.assert_not_called()
+        pages_mixin.confluence.get_user_details_by_userkey.assert_not_called()
+        pages_mixin.confluence.get_user_details_by_accountid.assert_not_called()
 
     def test_get_page_by_title_success(self, pages_mixin):
         """Test getting a page by title when it exists."""
@@ -189,6 +222,23 @@ class TestPagesMixin:
         assert result.id == "987654321"
         assert result.title == title
         assert result.content == "Processed Markdown"
+
+    def test_get_page_by_title_raw_storage_verbatim(self, pages_mixin):
+        """Raw reads by title return body.storage.value verbatim."""
+        pages_mixin.confluence.get_page_by_title.return_value = {
+            "id": "987654321",
+            "title": "Example Page",
+            "space": {"key": "DEMO"},
+            "body": {"storage": {"value": self.RAW_STORAGE_FIXTURE}},
+            "version": {"number": 1},
+        }
+
+        result = pages_mixin.get_page_by_title(
+            "DEMO", "Example Page", convert_to_markdown=False
+        )
+
+        assert result.content == self.RAW_STORAGE_FIXTURE
+        pages_mixin.preprocessor.process_html_content.assert_not_called()
 
     def test_get_page_by_title_space_not_found(self, pages_mixin):
         """Test getting a page when the space doesn't exist."""
@@ -262,6 +312,25 @@ class TestPagesMixin:
         # Verify the second page
         assert results[1].id == "987654321"  # Second page ID from mock
         assert results[1].title == "Example Meeting Notes"
+
+    def test_get_space_pages_raw_storage_verbatim(self, pages_mixin):
+        """Raw space page reads return body.storage.value verbatim."""
+        pages_mixin.config.url = "https://example.atlassian.net/wiki"
+        pages_mixin.confluence.get_all_pages_from_space.return_value = [
+            {
+                "id": "123456789",
+                "title": "Verbatim Page",
+                "space": {"key": "PROJ"},
+                "body": {"storage": {"value": self.RAW_STORAGE_FIXTURE}},
+                "version": {"number": 1},
+            }
+        ]
+
+        results = pages_mixin.get_space_pages("PROJ", convert_to_markdown=False)
+
+        assert len(results) == 1
+        assert results[0].content == self.RAW_STORAGE_FIXTURE
+        pages_mixin.preprocessor.process_html_content.assert_not_called()
 
     def test_create_page_success(self, pages_mixin):
         """Test creating a new page."""
@@ -1367,8 +1436,8 @@ class TestPagesMixin:
         assert result.content == "## Historical Content\n\nThis is historical content"
         assert result.space.key == "PROJ"
 
-    def test_get_page_history_html_v1(self, pages_mixin):
-        """Test retrieving historical version with HTML format (convert_to_markdown=False)."""
+    def test_get_page_history_raw_storage_v1(self, pages_mixin):
+        """Test retrieving historical version with verbatim storage format."""
         # Arrange
         page_id = "987654321"
         version = 3
@@ -1383,11 +1452,6 @@ class TestPagesMixin:
             "children": {"attachment": {"results": []}},
         }
         pages_mixin.confluence.get_page_by_id.return_value = historical_page_data
-
-        pages_mixin.preprocessor.process_html_content.return_value = (
-            "<p>Processed HTML content</p>",
-            "Processed markdown",
-        )
         pages_mixin.confluence.get_page_properties.return_value = {"results": []}
 
         # Act
@@ -1395,10 +1459,11 @@ class TestPagesMixin:
             page_id, version, convert_to_markdown=False
         )
 
-        # Assert - HTML should be used instead of markdown
+        # Assert - verbatim storage is returned, no preprocessing
         assert isinstance(result, ConfluencePage)
-        assert result.content == "<p>Processed HTML content</p>"
+        assert result.content == "<p>HTML content</p>"
         assert result.version.number == version
+        pages_mixin.preprocessor.process_html_content.assert_not_called()
 
     def test_get_page_history_with_attachments_v1(self, pages_mixin):
         """Test that attachments are included in historical version."""
@@ -1945,20 +2010,17 @@ class TestPagesOAuthMixin:
             }
 
             mock_v2_adapter.get_page_emoji.return_value = None
-            oauth_pages_mixin.preprocessor.process_html_content.return_value = (
-                "<h1>Processed HTML</h1>",
-                "Processed markdown",
-            )
 
-            # Act - get HTML instead of markdown
+            # Act - get verbatim storage instead of markdown
             result = oauth_pages_mixin.get_page_history(
                 page_id, version, convert_to_markdown=False
             )
 
-            # Assert - should return HTML
+            # Assert - should return verbatim storage
             assert isinstance(result, ConfluencePage)
-            assert result.content == "<h1>Processed HTML</h1>"
+            assert result.content == "<h1>HTML</h1>"
             assert result.version.number == version
+            oauth_pages_mixin.preprocessor.process_html_content.assert_not_called()
 
     def test_get_page_history_oauth_missing_body(self, oauth_pages_mixin):
         """Test handling missing body with v2 API."""

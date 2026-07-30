@@ -56,7 +56,7 @@ class CommentsMixin(ConfluenceClient):
         Args:
             page_id: The ID of the page to get comments from
             return_markdown: When True, returns content in markdown format,
-                           otherwise returns raw HTML (keyword-only)
+                otherwise returns the verbatim HTML body (keyword-only)
 
         Returns:
             List of ConfluenceComment models containing comment content and metadata
@@ -76,11 +76,13 @@ class CommentsMixin(ConfluenceClient):
             for comment_data in comments_response.get("results", []):
                 # Get the content based on format
                 body = comment_data["body"]["view"]["value"]
-                processed_html, processed_markdown = (
-                    self.preprocessor.process_html_content(
+                if return_markdown:
+                    _, comment_content = self.preprocessor.process_html_content(
                         body, space_key=space_key, confluence_client=self.confluence
                     )
-                )
+                else:
+                    # Verbatim body.view.value — no preprocessing.
+                    comment_content = body
 
                 # Create a copy of the comment data to modify
                 modified_comment_data = comment_data.copy()
@@ -98,9 +100,7 @@ class CommentsMixin(ConfluenceClient):
                     modified_comment_data["body"]["view"] = {}
 
                 # Set the appropriate content based on return format
-                modified_comment_data["body"]["view"]["value"] = (
-                    processed_markdown if return_markdown else processed_html
-                )
+                modified_comment_data["body"]["view"]["value"] = comment_content
 
                 # Create the model with the processed content
                 comment_model = ConfluenceComment.from_api_response(
@@ -282,7 +282,7 @@ class CommentsMixin(ConfluenceClient):
         Args:
             page_id: The ID of the page to get inline comments from
             return_markdown: When True, returns content in markdown format,
-                           otherwise returns raw HTML (keyword-only)
+                otherwise returns the verbatim HTML body (keyword-only)
 
         Returns:
             List of ConfluenceComment models with location="inline"
@@ -310,11 +310,13 @@ class CommentsMixin(ConfluenceClient):
             comment_models = []
             for comment_data in raw_comments:
                 body = comment_data.get("body", {}).get("view", {}).get("value", "")
-                processed_html, processed_markdown = (
-                    self.preprocessor.process_html_content(
+                if return_markdown:
+                    _, comment_content = self.preprocessor.process_html_content(
                         body, space_key=space_key, confluence_client=self.confluence
                     )
-                )
+                else:
+                    # Verbatim body.view.value — no preprocessing.
+                    comment_content = body
 
                 modified_comment_data = comment_data.copy()
                 if "body" in modified_comment_data:
@@ -328,9 +330,7 @@ class CommentsMixin(ConfluenceClient):
                 if "view" not in modified_comment_data["body"]:
                     modified_comment_data["body"]["view"] = {}
 
-                modified_comment_data["body"]["view"]["value"] = (
-                    processed_markdown if return_markdown else processed_html
-                )
+                modified_comment_data["body"]["view"]["value"] = comment_content
 
                 comment_models.append(
                     ConfluenceComment.from_api_response(

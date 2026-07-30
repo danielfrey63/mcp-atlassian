@@ -98,7 +98,7 @@ class TestCommentsMixin:
         assert result[0].body == "Processed Markdown"
 
     def test_get_page_comments_with_html(self, comments_mixin):
-        """Test get_page_comments with HTML output instead of markdown."""
+        """Test get_page_comments with verbatim HTML output instead of markdown."""
         # Setup
         page_id = "12345"
         comments_mixin.confluence.get_page_comments.return_value = {
@@ -112,19 +112,14 @@ class TestCommentsMixin:
             ]
         }
 
-        # Mock the HTML processing
-        comments_mixin.preprocessor.process_html_content.return_value = (
-            "<p>Processed HTML</p>",
-            "Processed markdown",
-        )
-
         # Call the method
         result = comments_mixin.get_page_comments(page_id, return_markdown=False)
 
-        # Verify result
+        # Verify result - verbatim body, no preprocessing
         assert len(result) == 1
         comment = result[0]
-        assert comment.body == "<p>Processed HTML</p>"
+        assert comment.body == "<p>Comment content here</p>"
+        comments_mixin.preprocessor.process_html_content.assert_not_called()
 
     def test_get_page_comments_api_error(self, comments_mixin):
         """Test handling of API errors."""
@@ -805,21 +800,18 @@ class TestGetInlineComments:
         assert result == []
 
     def test_get_inline_comments_html_format(self, comments_mixin_dc):
-        """get_inline_comments returns HTML body when markdown=False (Server/DC)."""
+        """get_inline_comments returns verbatim HTML body when markdown=False."""
         comments_mixin_dc.confluence.get_page_by_id.return_value = {
             "space": {"key": "TEST"}
         }
         comments_mixin_dc.confluence.get_page_comments.return_value = {
             "results": [MOCK_INLINE_COMMENT_V1_RESPONSE]
         }
-        comments_mixin_dc.preprocessor.process_html_content.return_value = (
-            "<p>HTML body</p>",
-            "Markdown body",
-        )
 
         result = comments_mixin_dc.get_inline_comments("12345", return_markdown=False)
 
-        assert result[0].body == "<p>HTML body</p>"
+        assert result[0].body == "<p>This is an inline comment</p>"
+        comments_mixin_dc.preprocessor.process_html_content.assert_not_called()
 
 
 class TestAddInlineComment:
